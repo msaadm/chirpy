@@ -1,17 +1,26 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
+	"sync/atomic"
 )
+
+type apiConfig struct {
+	fileserverHits atomic.Int32
+}
 
 func main() {
 	const port = "8080"
+	var apiCfg apiConfig
 
 	mux := http.NewServeMux()
 
-	mux.Handle("/app/", http.StripPrefix("/app", http.FileServer(http.Dir("."))))
-	mux.HandleFunc("/healthz", getHealthz)
+	mux.Handle("/app/", apiCfg.middlewareMetricsInc(http.StripPrefix("/app", http.FileServer(http.Dir(".")))))
+	mux.HandleFunc("GET /healthz", getHealthz)
+	mux.HandleFunc("GET /metrics", apiCfg.getMetrics)
+	mux.HandleFunc("POST /reset", apiCfg.handlerReset)
 
 	srv := &http.Server{
 		Addr:    ":" + port,
@@ -26,4 +35,28 @@ func getHealthz(responseWriter http.ResponseWriter, request *http.Request) {
 	responseWriter.Header().Add("Content-Type", "text/plain; charset=utf-8")
 	responseWriter.WriteHeader(200)
 	responseWriter.Write([]byte("OK"))
+}
+
+func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// before the wrapped handler
+		cfg.fileserverHits.Add(1)
+		next.ServeHTTP(w, r)
+		// after the wrapped handler
+	})
+
+}
+
+func (cfg *apiConfig) getMetrics(responseWriter http.ResponseWriter, request *http.Request) {
+	responseWriter.Header().Add("Content-Type", "text/plain; charset=utf-8")
+	responseWriter.WriteHeader(200)
+	fmt.Fprintf(responseWriter, "Hits: %d", cfg.fileserverHits.Load())
+}
+
+func (cfg *apiConfig) handlerReset(responseWriter http.ResponseWriter, request *http.Request) {
+	cfg.fileserverHits.Store(0)
+
+	responseWriter.Header().Add("Content-Type", "text/plain; charset=utf-8")
+	responseWriter.WriteHeader(200)
 }
