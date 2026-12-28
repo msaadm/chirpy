@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	"github.com/msaadm/chirpy/internal/database"
@@ -19,12 +21,21 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	dbQueries      *database.Queries
+	platform       string
+}
+
+type User struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Email     string    `json:"email"`
 }
 
 func main() {
 	godotenv.Load()
 	const port = "8080"
 	var apiCfg apiConfig
+	apiCfg.platform = os.Getenv("PLATFORM")
 
 	// Connecting DB
 	dbURL := os.Getenv("DB_URL")
@@ -45,6 +56,7 @@ func main() {
 	mux.HandleFunc("GET /admin/metrics", apiCfg.getMetrics)
 	mux.HandleFunc("POST /admin/reset", apiCfg.handlerReset)
 	mux.HandleFunc("POST /api/validate_chirp", postValidateChirp)
+	mux.HandleFunc("POST /api/users", apiCfg.postCreateUser)
 
 	srv := &http.Server{
 		Addr:    ":" + port,
@@ -55,10 +67,10 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
-func getHealthz(responseWriter http.ResponseWriter, request *http.Request) {
-	responseWriter.Header().Add("Content-Type", "text/plain; charset=utf-8")
-	responseWriter.WriteHeader(200)
-	responseWriter.Write([]byte("OK"))
+func getHealthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(200)
+	w.Write([]byte("OK"))
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
@@ -72,10 +84,10 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 
 }
 
-func (cfg *apiConfig) getMetrics(responseWriter http.ResponseWriter, request *http.Request) {
-	responseWriter.Header().Add("Content-Type", "text/html; charset=utf-8")
-	responseWriter.WriteHeader(200)
-	fmt.Fprintf(responseWriter, `<html>
+func (cfg *apiConfig) getMetrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(200)
+	fmt.Fprintf(w, `<html>
 	<body>
 		<h1>Welcome, Chirpy Admin</h1>
 		<p>Chirpy has been visited %d times!</p>
@@ -83,33 +95,44 @@ func (cfg *apiConfig) getMetrics(responseWriter http.ResponseWriter, request *ht
 	</html>`, cfg.fileserverHits.Load())
 }
 
-func (cfg *apiConfig) handlerReset(responseWriter http.ResponseWriter, request *http.Request) {
+func (cfg *apiConfig) handlerReset(w http.ResponseWriter, r *http.Request) {
+	if cfg.platform != "dev" {
+		w.Header().Add("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(403)
+		return
+	}
+
+	if err := cfg.dbQueries.DeleteAllUsers(r.Context()); err != nil {
+		respondWithError(w, 500, "Something went wrong", err)
+		return
+	}
+
 	cfg.fileserverHits.Store(0)
 
-	responseWriter.Header().Add("Content-Type", "text/plain; charset=utf-8")
-	responseWriter.WriteHeader(200)
+	w.Header().Add("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(200)
 }
 
-func postValidateChirp(responseWriter http.ResponseWriter, request *http.Request) {
+func postValidateChirp(w http.ResponseWriter, r *http.Request) {
 	type parameters struct {
 		Body string `json:"body"`
 	}
 
-	decoder := json.NewDecoder(request.Body)
+	decoder := json.NewDecoder(r.Body)
 	params := parameters{}
 	err := decoder.Decode(&params)
 	if err != nil {
-		respondWithError(responseWriter, 400, "Couldn't parse body", fmt.Errorf("decoding parameters: %w", err))
+		respondWithError(w, 400, "Couldn't parse body", fmt.Errorf("decoding parameters: %w", err))
 		return
 	}
 
 	if len(params.Body) > 140 {
-		respondWithError(responseWriter, 400, "Chirp is too long", nil)
+		respondWithError(w, 400, "Chirp is too long", nil)
 		return
 	}
 
 	if len(params.Body) == 0 {
-		respondWithError(responseWriter, 400, "Chirp is empty", nil)
+		respondWithError(w, 400, "Chirp is empty", nil)
 		return
 	}
 
@@ -121,7 +144,7 @@ func postValidateChirp(responseWriter http.ResponseWriter, request *http.Request
 		CleanedBody: filterBadWords(params.Body),
 	}
 
-	respondWithJSON(responseWriter, 200, respBody)
+	respondWithJSON(w, 200, respBody)
 }
 
 func respondWithError(w http.ResponseWriter, code int, msg string, err error) {
@@ -165,4 +188,40 @@ func filterBadWords(msg string) string {
 	}
 
 	return strings.Join(words, " ")
+}
+
+func (cfg *apiConfig) postCreateUser(w http.ResponseWriter, r *http.Request) {
+
+	type parameters struct {
+		Email string `json:"email"`
+	}
+
+	decoder := json.NewDecoder(r.Body)
+	params := parameters{}
+	err := decoder.Decode(&params)
+	if err != nil {
+		respondWithError(w, 400, "Couldn't parse body", fmt.Errorf("decoding parameters: %w", err))
+		return
+	}
+
+	if len(params.Email) == 0 {
+		respondWithError(w, 400, "Email is empty", nil)
+		return
+	}
+
+	user, err := cfg.dbQueries.CreateUser(r.Context(), params.Email)
+	if err != nil {
+		respondWithError(w, 500, "Something went wrong", err)
+		return
+	}
+
+	respBody := User{
+		ID:        user.ID,
+		CreatedAt: user.CreatedAt,
+		UpdatedAt: user.UpdatedAt,
+		Email:     user.Email,
+	}
+
+	respondWithJSON(w, 201, respBody)
+
 }
