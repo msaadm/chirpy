@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 )
 
@@ -92,11 +94,11 @@ func postValidateChirp(responseWriter http.ResponseWriter, request *http.Request
 	}
 
 	type responseVal struct {
-		Valid bool `json:"valid"`
+		CleanedBody string `json:"cleaned_body"`
 	}
 
 	respBody := responseVal{
-		Valid: true,
+		CleanedBody: filterBadWords(params.Body),
 	}
 
 	respondWithJSON(responseWriter, 200, respBody)
@@ -129,4 +131,18 @@ func respondWithJSON(w http.ResponseWriter, code int, payload interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	w.Write(dat)
+}
+
+func filterBadWords(msg string) string {
+
+	words := strings.Split(msg, " ")
+	badWords := []string{"kerfuffle", "sharbert", "fornax"}
+
+	for i, w := range words {
+		if slices.Contains(badWords, strings.ToLower(w)) {
+			words[i] = "****"
+		}
+	}
+
+	return strings.Join(words, " ")
 }
