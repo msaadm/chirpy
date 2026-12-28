@@ -6,11 +6,39 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/msaadm/chirpy/internal/database"
 )
 
-func postValidateChirp(w http.ResponseWriter, r *http.Request) {
+type Chirp struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Body      string    `json:"body"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
+func filterBadWords(msg string) string {
+
+	words := strings.Split(msg, " ")
+	badWords := []string{"kerfuffle", "sharbert", "fornax"}
+
+	for i, w := range words {
+		if slices.Contains(badWords, strings.ToLower(w)) {
+			words[i] = "****"
+		}
+	}
+
+	return strings.Join(words, " ")
+}
+
+func (cfg *apiConfig) postCreateChirp(w http.ResponseWriter, r *http.Request) {
+
 	type parameters struct {
-		Body string `json:"body"`
+		Body   string    `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
 	}
 
 	decoder := json.NewDecoder(r.Body)
@@ -31,27 +59,25 @@ func postValidateChirp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	type responseVal struct {
-		CleanedBody string `json:"cleaned_body"`
+	chirpParams := database.CreateChirpParams{
+		Body:   filterBadWords(params.Body),
+		UserID: params.UserID,
 	}
 
-	respBody := responseVal{
-		CleanedBody: filterBadWords(params.Body),
+	chirp, err := cfg.dbQueries.CreateChirp(r.Context(), chirpParams)
+	if err != nil {
+		respondWithError(w, 500, "Something went wrong", err)
+		return
 	}
 
-	respondWithJSON(w, 200, respBody)
-}
-
-func filterBadWords(msg string) string {
-
-	words := strings.Split(msg, " ")
-	badWords := []string{"kerfuffle", "sharbert", "fornax"}
-
-	for i, w := range words {
-		if slices.Contains(badWords, strings.ToLower(w)) {
-			words[i] = "****"
-		}
+	respBody := Chirp{
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
 	}
 
-	return strings.Join(words, " ")
+	respondWithJSON(w, 201, respBody)
+
 }
