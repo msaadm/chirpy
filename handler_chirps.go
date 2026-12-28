@@ -81,3 +81,24 @@ func (cfg *apiConfig) postCreateChirp(w http.ResponseWriter, r *http.Request) {
 	respondWithJSON(w, 201, respBody)
 
 }
+
+func (cfg *apiConfig) getAllChirps(w http.ResponseWriter, r *http.Request) {
+	chirps, err := cfg.dbQueries.GetAllChirps(r.Context())
+	if err != nil {
+		respondWithError(w, 500, "Something went wrong", err)
+		return
+	}
+
+	respBody := []Chirp{}
+	for _, c := range chirps {
+		respBody = append(respBody, Chirp{
+			ID:        c.ID,
+			CreatedAt: c.CreatedAt,
+			UpdatedAt: c.UpdatedAt,
+			Body:      c.Body,
+			UserID:    c.UserID,
+		})
+	}
+
+	respondWithJSON(w, 200, respBody)
+}
