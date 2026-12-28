@@ -1,22 +1,42 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/joho/godotenv"
+	_ "github.com/lib/pq"
+	"github.com/msaadm/chirpy/internal/database"
 )
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+	dbQueries      *database.Queries
 }
 
 func main() {
+	godotenv.Load()
 	const port = "8080"
 	var apiCfg apiConfig
+
+	// Connecting DB
+	dbURL := os.Getenv("DB_URL")
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		log.Fatalf("Error occurred, while connecting with DB: %s", err)
+	}
+	if err := db.Ping(); err != nil {
+		log.Fatalf("Error occurred, while accessing the DB: %s", err)
+	}
+	apiCfg.dbQueries = database.New(db)
+	log.Printf("Connection successful with Database")
 
 	mux := http.NewServeMux()
 
