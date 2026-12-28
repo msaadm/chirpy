@@ -43,6 +43,7 @@ func main() {
 	mux.HandleFunc("GET /admin/metrics", apiCfg.getMetrics)
 	mux.HandleFunc("POST /admin/reset", apiCfg.handlerReset)
 	mux.HandleFunc("GET /api/chirps", apiCfg.getAllChirps)
+	mux.HandleFunc("GET /api/chirps/{chirpID}", apiCfg.getChirp)
 	mux.HandleFunc("POST /api/chirps", apiCfg.postCreateChirp)
 	mux.HandleFunc("POST /api/users", apiCfg.postCreateUser)
 
